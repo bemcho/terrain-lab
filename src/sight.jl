@@ -10,6 +10,11 @@ depend on landing exactly on a cell centre.
 # blocking. This is an epsilon against float noise, not a world threshold.
 const SIGHT_EPS = 0.01
 
+"""World `(x, y)` of the centre of cell `(row, col)`."""
+function cell_center(f::Field, cell::Tuple{Int,Int})
+    (f.origin[1] + (cell[2] - 1) * f.spacing, f.origin[2] + (cell[1] - 1) * f.spacing)
+end
+
 """Bilinear height at world `(x, y)`, or `NaN` where a corner is a hole."""
 function terrain_at(f::Field, x::Float64, y::Float64)
     rows, cols = size(f.height)

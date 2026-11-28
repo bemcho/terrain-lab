@@ -17,7 +17,7 @@ usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FI
   --strict  exit 1 when a configured threshold is exceeded
   --config  JSON numbers overriding max_grade, max_slope,
             min_reachable_fraction (default: DIR/config.json if present)
-  --plots   also write plots/{slope,drainage,reach}.png
+  --plots   also write plots/{slope,drainage,reach,sight}.png
 """
 
 function parse_args(argv)

@@ -19,6 +19,20 @@ end
     @test occursin("max_grade", text)
 end
 
+@testset "analyse reports line-of-sight coverage from the start cell" begin
+    f = TerrainLab.Field(zeros(Float32, 6, 6), zeros(Float32, 6, 6), zeros(Float32, 6, 6), 1.0, (0.0, 0.0), 0.5)
+    r = TerrainLab.analyse(f; start=(1, 1))
+    @test r["visible_fraction"] == 1.0
+end
+
+@testset "analyse reports a wall leaves the far side dark" begin
+    h = fill(Float32(-10), 5, 5); h[:, 3] .= Float32(0)
+    f = TerrainLab.Field(h, zeros(Float32, 5, 5), zeros(Float32, 5, 5), 1.0, (0.0, 0.0), 0.4)
+    r = TerrainLab.analyse(f; start=(1, 1))
+    @test r["reachable_fraction"] < 1.0
+    @test !isempty(r["failures"])
+end
+
 @testset "analyse records the thresholds a strict run would fail" begin
     f = TerrainLab.Field(zeros(Float32, 4, 4), zeros(Float32, 4, 4), zeros(Float32, 4, 4), 1.0, (0.0, 0.0), 0.5)
     r = TerrainLab.analyse(f; start=(1, 1), config = Dict{String,Any}("max_slope" => -1.0))

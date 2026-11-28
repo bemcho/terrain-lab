@@ -40,6 +40,7 @@ function analyse(f::Field; start::Tuple{Int,Int},
     nonfinite = nonfinite_count(f)
     reach = reachable(f; start = start, grade = max_grade)
     reachable_fraction = rows * cols == 0 ? 0.0 : reach.reached_cells / (rows * cols)
+    visible = visible_fraction(f, cell_center(f, start))
 
     failures = String[]
     slope_threshold = Float64(get(config, "max_slope", max_grade))
@@ -72,6 +73,7 @@ function analyse(f::Field; start::Tuple{Int,Int},
         "reachable_cells" => reach.reached_cells,
         "reachable_area_m2" => reach.reachable_area,
         "reachable_fraction" => reachable_fraction,
+        "visible_fraction" => visible,
         "nonfinite" => nonfinite,
         "start_cell" => start,
         "failures" => failures,
@@ -91,7 +93,7 @@ function render_report(results::Dict{String,Any}, io::IO)
     for key in ("cells", "rows", "cols", "spacing", "max_grade", "max_slope",
                 "p99_slope", "steep_fraction_over_max_grade", "max_accumulation",
                 "wet_cells", "reachable_cells", "reachable_area_m2",
-                "reachable_fraction", "nonfinite", "start_cell")
+                "reachable_fraction", "visible_fraction", "nonfinite", "start_cell")
         haskey(results, key) || continue
         println(io, "| ", key, " | ", _fmt_value(results[key]), " |")
     end

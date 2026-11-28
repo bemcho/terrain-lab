@@ -49,10 +49,14 @@ Outputs, outside the game repo:
 
 - `report.md` — the measured numbers and the threshold verdict;
 - `metrics.json` — the same numbers, for diffing two runs;
-- `plots/slope.png`, `plots/drainage.png`, `plots/reach.png` with `--plots`.
+- `plots/slope.png`, `plots/drainage.png`, `plots/reach.png`, `plots/sight.png` with `--plots`.
 
 Options: `--start I,J` (default `1,1`), `--strict`, `--config FILE`,
 `--plots`. Without `--strict` the exit code is 0 even when a threshold fails.
+
+The `--start` cell is also the sightline landmark: `sight.png` and the
+`visible_fraction` metric report what that one point sees. A multi-landmark
+list is not yet implemented.
 
 ## Thresholds
 

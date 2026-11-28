@@ -16,6 +16,8 @@ end
     r = TerrainLab.reachable(walled(); start=(1, 1), grade=0.2)
     @test r.reached_cells < 25
     @test r.mask[1, 1]
+    @test all(r.mask[:, 1:2])   # the near side of the wall is reachable
+    @test !any(r.mask[:, 4:5])  # the far side stays dark
 end
 
 @testset "distance grows with the walk" begin
