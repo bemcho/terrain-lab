@@ -1,0 +1,18 @@
+"""
+    TerrainLab
+
+Read a dumped Bevy terrain field and report what the game's own tests cannot:
+slope, drainage, reachability and sightlines, with PNG plots.
+
+The dump format is fixed and shared with the game crate (`rust/dump_terrain.rs`):
+`field.bin` holds three row-major `Float32` planes (`height`, `water`, `road`),
+and `meta.json` describes the grid.
+"""
+module TerrainLab
+
+export Field, cellcount, load_field, write_dump
+
+include("load.jl")
+include("metrics.jl")
+
+end # module
