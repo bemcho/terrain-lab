@@ -10,9 +10,12 @@ and `meta.json` describes the grid.
 """
 module TerrainLab
 
-export Field, cellcount, load_field, write_dump
+export Field, cellcount, load_field, write_dump, slope, flow_accumulation,
+       slope_histogram, nonfinite_count, Reach, reachable, sightline, visible_fraction
 
 include("load.jl")
 include("metrics.jl")
+include("reach.jl")
+include("sight.jl")
 
 end # module
