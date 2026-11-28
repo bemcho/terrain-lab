@@ -4,12 +4,12 @@
 # metrics.json, and exit non-zero only for thresholds the caller opts into.
 #
 #   julia --project=TerrainLab TerrainLab/bin/terrain-lab.jl \
-#       --dump DIR --out DIR [--start I,J] [--strict] [--config FILE]
+#       --dump DIR --out DIR [--start I,J] [--strict] [--config FILE] [--plots]
 
 using TerrainLab
 
 const USAGE = """
-usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FILE]
+usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FILE] [--plots]
 
   --dump    directory holding field.bin and meta.json
   --out     directory for report.md and metrics.json
@@ -17,16 +17,20 @@ usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FI
   --strict  exit 1 when a configured threshold is exceeded
   --config  JSON numbers overriding max_grade, max_slope,
             min_reachable_fraction (default: DIR/config.json if present)
+  --plots   also write plots/{slope,drainage,reach}.png
 """
 
 function parse_args(argv)
     opts = Dict{String,String}()
     strict = false
+    plots = false
     i = 1
     while i <= length(argv)
         arg = argv[i]
         if arg == "--strict"
             strict = true
+        elseif arg == "--plots"
+            plots = true
         elseif arg in ("--dump", "--out", "--start", "--config")
             i == length(argv) && error("$arg needs a value")
             opts[arg[3:end]] = argv[i + 1]
@@ -36,7 +40,7 @@ function parse_args(argv)
         end
         i += 1
     end
-    return opts, strict
+    return opts, strict, plots
 end
 
 # The config file is a flat object of numbers, like meta.json; a key scan keeps
@@ -84,7 +88,7 @@ function write_metrics(path::AbstractString, results::Dict{String,Any})
 end
 
 function main(argv)
-    opts, strict = try
+    opts, strict, plots = try
         parse_args(argv)
     catch err
         println(stderr, err)
@@ -116,6 +120,12 @@ function main(argv)
         render_report(results, io)
     end
     write_metrics(joinpath(out, "metrics.json"), results)
+
+    if plots
+        for path in write_plots(field, joinpath(out, "plots"); start = start)
+            println("plot = ", path)
+        end
+    end
 
     for key in sort(collect(keys(results)))
         println(key, " = ", json_string(results[key]))

@@ -1,3 +1,9 @@
 name = "TerrainLab"
 uuid = "625e6ca9-a8d2-4584-aa30-1cf2dc29ccdf"
 version = "0.1.0"
+
+[deps]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+
+[compat]
+CairoMakie = "0.15.17"
