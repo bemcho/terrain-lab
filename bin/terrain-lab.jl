@@ -17,7 +17,8 @@ usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FI
   --strict  exit 1 when a configured threshold is exceeded
   --config  JSON numbers overriding max_grade, max_slope,
             min_reachable_fraction (default: DIR/config.json if present)
-  --plots   also write plots/{slope,drainage,reach,sight}.png
+  --observers FILE  x, z[, eye height] per line; adds a coverage view over all of them
+  --plots   also write plots/{slope,drainage,reach,sight}.png (and coverage.png with --observers)
 """
 
 function parse_args(argv)
@@ -31,7 +32,7 @@ function parse_args(argv)
             strict = true
         elseif arg == "--plots"
             plots = true
-        elseif arg in ("--dump", "--out", "--start", "--config")
+        elseif arg in ("--dump", "--out", "--start", "--config", "--observers")
             i == length(argv) && error("$arg needs a value")
             opts[arg[3:end]] = argv[i + 1]
             i += 1
@@ -120,6 +121,20 @@ function main(argv)
         render_report(results, io)
     end
     write_metrics(joinpath(out, "metrics.json"), results)
+
+    if haskey(opts, "observers")
+        observers = load_observers(opts["observers"])
+        if isempty(observers)
+            println(stderr, "warning: no observers in ", opts["observers"])
+        else
+            seen = coverage([viewshed(field, observer) for observer in observers])
+            println("observers = ", length(observers))
+            println("coverage_fraction = ", visible_fraction(seen))
+            if plots
+                println("plot = ", write_viewshed(seen, joinpath(out, "plots")))
+            end
+        end
+    end
 
     if plots
         for path in write_plots(field, joinpath(out, "plots"); start = start)

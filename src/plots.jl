@@ -53,6 +53,25 @@ function _sight_map(f::Field; start::Tuple{Int,Int} = (1, 1))
 end
 
 """
+    write_viewshed(seen::SightGrid, out_dir; name = "coverage.png") -> String
+
+Draw a viewshed: grey where the ground is out of sight, yellow where it is seen.
+"""
+function write_viewshed(seen::SightGrid, out_dir::AbstractString; name::AbstractString = "coverage.png")
+    mkpath(out_dir)
+    figure = CairoMakie.Figure()
+    axis = CairoMakie.Axis(figure[1, 1]; title = "seen from the observers",
+                           aspect = CairoMakie.DataAspect(),
+                           xlabel = "x (m, east)", ylabel = "z (m, north)")
+    heatmap = CairoMakie.heatmap!(axis, seen.xs, seen.ys, heatmap_matrix(Float32.(seen.visible));
+                                  colormap = [:gray85, :gold], colorrange = (0, 1))
+    CairoMakie.Colorbar(figure[1, 2], heatmap; ticks = ([0, 1], ["out of sight", "seen"]))
+    path = joinpath(out_dir, name)
+    CairoMakie.save(path, figure)
+    return path
+end
+
+"""
     write_plots(f, out_dir; start = (1, 1)) -> Vector{String}
 
 Write `slope.png`, `drainage.png`, `reach.png` and `sight.png` under `out_dir`,
