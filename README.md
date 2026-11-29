@@ -21,28 +21,34 @@ julia --project=TerrainLab -e 'using Pkg; Pkg.instantiate()'
 
 ## Dump the world (game side, once per terrain change)
 
-1. Copy `TerrainLab/rust/dump_terrain.rs` to `src/world/dump_terrain.rs` in
-   `roadside-picnic-overwatch`.
-2. Add `mod dump_terrain;` to `src/world/mod.rs`.
-3. Run:
+The game owns its dumps (`src/dump.rs`, `src/world/dump.rs`). From the
+`roadside-picnic-overwatch` checkout:
 
 ```bash
-cargo test --release dump_terrain -- --ignored --nocapture
+cargo test --release dump_masks -- --ignored --nocapture
 ```
 
-The dump lands in `target/terrain-lab/`: `field.bin` (three row-major
+The dump lands in `target/world-dump/masks/`: `field.bin` (three row-major
 little-endian `f32` planes — mesh height, water depth, road mask) and
 `meta.json` (`spacing`, `origin_x`, `origin_z`, `dim_x`, `dim_z`, `half_size`,
-`max_grade`). Override the 2 m grid with `TERRAIN_LAB_SPACING=4`.
+`max_grade`, plus `source`: the commit it was dumped from). Beside them,
+`masks.bin` holds the placement masks named in `meta.json`'s `mask_planes`
+(`base_mask`, `canopy_wood`, `site_clearance`) on the same grid; this tool
+reads only `field.bin`. Override the 2 m grid with `WORLD_DUMP_SPACING=4` and
+the directory with `WORLD_DUMP_DIR`.
 
-The file is shipped here rather than added to the crate so the game repo is
-never written by this tool.
+`dump_turrets` writes `target/world-dump/turrets.csv` (one row per Perimeter
+gun, under a `# source` line and a header; `x`, `z` and `muzzle_above_ground_m`
+make an `--observers` list: `awk -F, 'NR>2{print $3","$4","$9}' turrets.csv`;
+the twelve guns see 29.8 % of the map at c1a01b4) and `dump_routes`
+writes `routes.json` (every driven route and its movers' footprints);
+`cargo test --release dump_ -- --ignored` writes all three.
 
 ## Analyse
 
 ```bash
 julia --project=TerrainLab TerrainLab/bin/terrain-lab.jl \
-    --dump target/terrain-lab --out /tmp/terrain-lab --plots
+    --dump target/world-dump/masks --out /tmp/terrain-lab --plots
 ```
 
 Outputs, outside the game repo:
@@ -82,7 +88,7 @@ the share of the sampled grid covered by the union of every gun's viewshed.
 
 ```bash
 julia --project=TerrainLab TerrainLab/bin/place-guns.jl \
-    --dump target/terrain-lab --out /tmp/guns --algorithm both
+    --dump target/world-dump/masks --out /tmp/guns --algorithm both
 ```
 
 Options: `--guns`, `--x`, `--z-start`, `--z-end`, `--height`, `--samples`,

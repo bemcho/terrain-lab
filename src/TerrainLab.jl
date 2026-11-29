@@ -4,7 +4,7 @@
 Read a dumped Bevy terrain field and report what the game's own tests cannot:
 slope, drainage, reachability and sightlines, with PNG plots.
 
-The dump format is fixed and shared with the game crate (`rust/dump_terrain.rs`):
+The dump format is fixed and shared with the game crate (its `dump_masks` test, `src/world/dump.rs`):
 `field.bin` holds three row-major `Float32` planes (`height`, `water`, `road`),
 and `meta.json` describes the grid.
 """
