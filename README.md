@@ -71,6 +71,26 @@ The CLI reads `--config FILE`, or `DIR/config.json` beside the dump if present.
 `max_grade`), any height is non-finite, or the reachable fraction falls below
 `min_reachable_fraction`.
 
+## Gun placement
+
+`bin/place-guns.jl` searches for a row of gun positions that sees as much of the
+map as possible. It compares the game's evenly spaced row,
+`range(z_start, z_end; length = guns)`, with a row found by one of two swarm
+recipes from Brownlee's *Clever Algorithms* (Ch.6): particle swarm (`pso`) and
+firefly (`firefly`), or both. The optimised quantity is the coverage fraction:
+the share of the sampled grid covered by the union of every gun's viewshed.
+
+```bash
+julia --project=TerrainLab TerrainLab/bin/place-guns.jl \
+    --dump target/terrain-lab --out /tmp/guns --algorithm both
+```
+
+Options: `--guns`, `--x`, `--z-start`, `--z-end`, `--height`, `--samples`,
+`--algorithm`, `--seed`. With no z bounds it uses the middle 60% of the dump's z
+extent and says so in the report. One coverage evaluation costs about 71 ms at
+32 samples a side and 297 ms at 64 on twelve threads, so `--samples` trades
+accuracy for search time.
+
 ## Threads
 
 `--observers` spreads the viewsheds over `Threads.nthreads()` (twelve observers at
