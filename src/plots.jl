@@ -4,6 +4,31 @@ Whole-field PNGs for human judgement, drawn with CairoMakie (CPU, no GPU).
 
 import CairoMakie
 
+"""
+    heatmap_matrix(grid) -> Matrix
+
+The grid as Makie wants it, so world x runs across and world z up.
+
+A `Field` grid is `rows × cols` (row = +z north, column = +x east), but Makie draws
+`m[i, j]` at `x = i`, `y = j`: its **first** index is the horizontal axis. Passing
+the grid straight to `heatmap!` therefore put the rows on x and the columns on y —
+the map came out rotated and mirrored against the game's own map.
+"""
+heatmap_matrix(grid::AbstractMatrix) = permutedims(grid)
+
+"""
+    world_axes(f) -> (xs, ys)
+
+Cell centres in metres: `xs` along +x from `origin[1]`, `ys` along +z from
+`origin[2]` — the axes a reader can check against the game's map.
+"""
+function world_axes(f::Field)
+    rows, cols = cellcount(f)
+    xs = f.origin[1] .+ f.spacing .* (0:(cols - 1))
+    ys = f.origin[2] .+ f.spacing .* (0:(rows - 1))
+    return xs, ys
+end
+
 """Distance field with unreachable cells drawn as gaps instead of `Inf`."""
 function _finite_distance(f::Field; start::Tuple{Int,Int} = (1, 1))
     reach = reachable(f; start = start)
@@ -42,10 +67,13 @@ function write_plots(f::Field, out_dir::AbstractString; start::Tuple{Int,Int} = 
         ("sight.png", "visible from start", _sight_map(f; start = start)),
     )
     files = String[]
+    xs, ys = world_axes(f)
     for (name, title, grid) in layers
         fig = CairoMakie.Figure()
-        ax = CairoMakie.Axis(fig[1, 1]; title = title, aspect = CairoMakie.DataAspect())
-        heatmap = CairoMakie.heatmap!(ax, grid; colormap = :viridis, nan_color = :gray90)
+        ax = CairoMakie.Axis(fig[1, 1]; title = title, aspect = CairoMakie.DataAspect(),
+                             xlabel = "x (m, east)", ylabel = "z (m, north)")
+        heatmap = CairoMakie.heatmap!(ax, xs, ys, heatmap_matrix(grid);
+                                      colormap = :viridis, nan_color = :gray90)
         CairoMakie.Colorbar(fig[1, 2], heatmap)
         path = joinpath(out_dir, name)
         CairoMakie.save(path, fig)
