@@ -15,7 +15,7 @@ It is read-only over the dump and never writes into the game checkout.
 ## Install
 
 ```bash
-cd ~/Projects/Hobby/JuliaWorld
+cd ~/Projects/Hobby/julia-projects
 julia --project=TerrainLab -e 'using Pkg; Pkg.instantiate()'
 ```
 
@@ -74,7 +74,7 @@ The CLI reads `--config FILE`, or `DIR/config.json` beside the dump if present.
 ## Tests
 
 ```bash
-cd ~/Projects/Hobby/JuliaWorld
+cd ~/Projects/Hobby/julia-projects
 julia --project=TerrainLab TerrainLab/test/runtests.jl
 ```
 
