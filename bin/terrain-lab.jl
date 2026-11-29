@@ -127,7 +127,7 @@ function main(argv)
         if isempty(observers)
             println(stderr, "warning: no observers in ", opts["observers"])
         else
-            seen = coverage([viewshed(field, observer) for observer in observers])
+            seen = coverage(viewsheds(field, observers))
             println("observers = ", length(observers))
             println("coverage_fraction = ", visible_fraction(seen))
             if plots

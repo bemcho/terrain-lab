@@ -71,6 +71,13 @@ The CLI reads `--config FILE`, or `DIR/config.json` beside the dump if present.
 `max_grade`), any height is non-finite, or the reachable fraction falls below
 `min_reachable_fraction`.
 
+## Threads
+
+`--observers` spreads the viewsheds over `Threads.nthreads()` (twelve observers at
+256 samples a side: 19 s on one thread, under 3 s on twelve). Start Julia with
+`-t auto` or `JULIA_NUM_THREADS=12` to use the cores; the results are
+byte-identical either way, because every observer is placed back by index.
+
 ## Tests
 
 ```bash

@@ -41,3 +41,22 @@ end
     @test observers[1].x ≈ -1219.5 && observers[1].z ≈ 72.0 && observers[1].height ≈ 9.0
     @test observers[2].height ≈ 1.7      # the default eye height
 end
+
+@testset "viewsheds over a list match one at a time" begin
+    # Twelve observers at 256 samples a side take ~19 s on one thread, and each
+    # observer is independent. The list version spreads them over the threads;
+    # it must return exactly what a serial loop does, in the same order.
+    rows, cols = 31, 31
+    height = Float32[sin(i / 4) * 40 for i in 1:rows, j in 1:cols]
+    field = Field(height, zeros(Float32, rows, cols), zeros(Float32, rows, cols),
+                  2.0, (0.0, 0.0), 0.66)
+    observers = [Observer(0.0, 0.0, 1.7), Observer(60.0, 60.0, 9.0), Observer(30.0, 10.0, 4.0)]
+    serial = [viewshed(field, observer; max_samples = 31) for observer in observers]
+    parallel = viewsheds(field, observers; max_samples = 31)
+    @test length(serial) == length(parallel)
+    for (a, b) in zip(serial, parallel)
+        @test a.visible == b.visible
+        @test a.xs == b.xs && a.ys == b.ys
+    end
+    @test coverage(serial).visible == coverage(parallel).visible
+end
