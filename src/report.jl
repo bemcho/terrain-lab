@@ -111,3 +111,50 @@ function render_report(results::Dict{String,Any}, io::IO)
     end
     return nothing
 end
+
+"""
+    render_approach(results, io)
+
+Append the `## Approaches to (x, z)` section for the approach metrics `analyse`
+carries, or nothing when the run had no `--approach` target. Written from the
+metrics rather than the field, so `metrics.json` and `report.md` cannot disagree.
+"""
+function render_approach(results::Dict{String,Any}, io::IO)
+    haskey(results, "approach_route_count") || return nothing
+    println(io)
+    println(io, "## Approaches to (", round(Int, results["approach_target_x"]), ", ",
+            round(Int, results["approach_target_z"]), ")")
+    println(io)
+    println(io, "- reachable: ", results["approach_reachable_cells"], " cells (",
+            round(Int, results["approach_reachable_area_m2"]), " m2), ",
+            round(100 * results["approach_reachable_fraction"]; digits = 1),
+            " % of the grid")
+    if results["approach_route_count"] == 0
+        println(io, "- routes: none — no walk from a seed cell reaches the target")
+        return nothing
+    end
+    println(io, "- routes: ", results["approach_route_count"],
+            ", cheapest first, each from a seed cell to the target")
+    println(io)
+    println(io, "| route | length m | worst grade | road share | corridor cells | share of reachable |")
+    println(io, "| --- | --- | --- | --- | --- | --- |")
+    lengths = results["approach_route_lengths_m"]
+    grades = results["approach_route_worst_grades"]
+    shares = results["approach_route_road_share"]
+    cells = results["approach_corridor_cells"]
+    fraction = results["approach_corridor_share"]
+    for index in eachindex(lengths)
+        println(io, "| ", index,
+                " | ", round(lengths[index]; digits = 1),
+                " | ", round(grades[index]; digits = 3),
+                " | ", round(shares[index]; digits = 2),
+                " | ", cells[index],
+                " | ", round(100 * fraction[index]; digits = 1), " % |")
+    end
+    println(io)
+    println(io, "Corridors are a corridor assignment, not a watershed: a cell belongs to the",
+            " route its own descent joins within `--reach` metres of extra cost, and ground",
+            " that feeds no corridor stays unclaimed. Corridors that share the trunk next",
+            " to the target are counted for the lowest-numbered one.")
+    return nothing
+end

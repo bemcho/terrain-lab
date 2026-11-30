@@ -12,9 +12,12 @@ module TerrainLab
 
 export Field, cellcount, load_field, write_dump, slope, flow_accumulation, heatmap_matrix, world_axes,
        slope_histogram, nonfinite_count, Reach, reachable, sightline, visible_fraction, Observer, SightGrid, viewshed, viewsheds,
-       coverage, load_observers,
+       coverage, load_observers, cell_at,
+       Approach, approach_cost, approach_basins, top_approaches, approach, approach_metrics,
+       route_length, route_worst_grade, route_road_share,
        particle_swarm, firefly_algorithm, gun_observers, coverage_score, optimize_guns,
-       analyse, render_report, write_plots, write_viewshed
+       analyse, render_report, render_approach, write_plots, write_viewshed,
+       write_approach, write_approaches
 
 include("load.jl")
 include("metrics.jl")
@@ -22,6 +25,7 @@ include("reach.jl")
 include("sight.jl")
 include("viewshed.jl")
 include("gunlab.jl")
+include("approach.jl")
 include("report.jl")
 include("plots.jl")
 

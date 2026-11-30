@@ -100,3 +100,76 @@ function write_plots(f::Field, out_dir::AbstractString; start::Tuple{Int,Int} = 
     end
     return files
 end
+
+"""Path of a route as world `(x, z)` points, for drawing over a map."""
+function _route_points(f::Field, route::AbstractVector)
+    xs = [f.origin[1] + (j - 1) * f.spacing for (_, j) in route]
+    ys = [f.origin[2] + (i - 1) * f.spacing for (i, _) in route]
+    return xs, ys
+end
+
+"""
+    write_approach(f, a::Approach, out_dir; name = "approach.png") -> String
+
+The cost surface of `approach_cost`: dark where the target is cheap to reach,
+pale where the walk is expensive, blank where there is no walk at all.
+"""
+function write_approach(f::Field, a::Approach, out_dir::AbstractString;
+                        name::AbstractString = "approach.png")
+    mkpath(out_dir)
+    cost = Matrix{Float32}(a.cost)
+    cost[.!isfinite.(cost)] .= NaN32
+    x, z = cell_center(f, a.target)
+    figure = CairoMakie.Figure()
+    axis = CairoMakie.Axis(figure[1, 1]; title = "cost to reach ($(round(Int, x)), $(round(Int, z)))",
+                           aspect = CairoMakie.DataAspect(),
+                           xlabel = "x (m, east)", ylabel = "z (m, north)")
+    xs, ys = world_axes(f)
+    heatmap = CairoMakie.heatmap!(axis, xs, ys, heatmap_matrix(cost);
+                                  colormap = :viridis, nan_color = :gray90)
+    CairoMakie.Colorbar(figure[1, 2], heatmap; label = "cost (m)")
+    path = joinpath(out_dir, name)
+    CairoMakie.save(path, figure)
+    return path
+end
+
+"""
+    write_approaches(f, a::Approach, out_dir; name = "approaches.png") -> String
+
+The corridors: ground coloured by the route it funnels into, that route drawn over
+it, unclaimed ground left blank.
+"""
+function write_approaches(f::Field, a::Approach, out_dir::AbstractString;
+                          name::AbstractString = "approaches.png")
+    mkpath(out_dir)
+    k = length(a.routes)
+    basins = Matrix{Float64}(a.basin)
+    basins[a.basin .== 0] .= NaN
+    x, z = cell_center(f, a.target)
+    figure = CairoMakie.Figure()
+    axis = CairoMakie.Axis(figure[1, 1]; title = "approaches to ($(round(Int, x)), $(round(Int, z)))",
+                           aspect = CairoMakie.DataAspect(),
+                           xlabel = "x (m, east)", ylabel = "z (m, north)")
+    xs, ys = world_axes(f)
+    if k == 0
+        CairoMakie.heatmap!(axis, xs, ys, heatmap_matrix(basins); colormap = :gray85)
+    else
+        palette = [:dodgerblue, :orange, :green, :purple, :red, :gold, :teal, :magenta]
+        colours = [palette[mod1(index, length(palette))] for index in 1:k]
+        heatmap = CairoMakie.heatmap!(axis, xs, ys, heatmap_matrix(basins);
+                                      colormap = CairoMakie.cgrad(colours; categorical = true),
+                                      colorrange = (0.5, k + 0.5), nan_color = :gray92)
+        labels = ["route $index ($(round(Int, route_length(f, a.routes[index]))) m)"
+                  for index in 1:k]
+        CairoMakie.Colorbar(figure[1, 2], heatmap; ticks = (collect(1:k), labels))
+        for (index, route) in enumerate(a.routes)
+            route_xs, route_ys = _route_points(f, route)
+            CairoMakie.lines!(axis, route_xs, route_ys; color = :black, linewidth = 2.0)
+            CairoMakie.lines!(axis, route_xs, route_ys; color = colours[index], linewidth = 1.0)
+        end
+    end
+    CairoMakie.scatter!(axis, [x], [z]; color = :red, marker = :star5, markersize = 16)
+    path = joinpath(out_dir, name)
+    CairoMakie.save(path, figure)
+    return path
+end

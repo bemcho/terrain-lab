@@ -55,7 +55,8 @@ Outputs, outside the game repo:
 
 - `report.md` — the measured numbers and the threshold verdict;
 - `metrics.json` — the same numbers, for diffing two runs;
-- `plots/slope.png`, `plots/drainage.png`, `plots/reach.png`, `plots/sight.png` with `--plots`.
+- `plots/slope.png`, `plots/drainage.png`, `plots/reach.png`, `plots/sight.png` with `--plots`,
+  plus `plots/approach.png` and `plots/approaches.png` with `--approach`.
 
 Options: `--start I,J` (default `1,1`), `--strict`, `--config FILE`,
 `--plots`. Without `--strict` the exit code is 0 even when a threshold fails.
@@ -63,6 +64,49 @@ Options: `--start I,J` (default `1,1`), `--strict`, `--config FILE`,
 The `--start` cell is also the sightline landmark: `sight.png` and the
 `visible_fraction` metric report what that one point sees. A multi-landmark
 list is not yet implemented.
+
+## Approaches
+
+`--approach X,Z` asks the design question: a target at those world metres has how
+many different ways in, and what does each cost.
+
+```bash
+julia --project=TerrainLab TerrainLab/bin/terrain-lab.jl \
+    --dump target/world-dump/masks --out /tmp/crater --plots \
+    --approach 1216.5,348 --top-k 5
+```
+
+`report.md` gains `## Approaches to (x, z)`: the reachable area and its share, and
+one table row per corridor with its walking length, worst grade, share of road,
+and the ground it owns. `metrics.json` gains the same numbers as `approach_*`
+keys. `approach.png` is the cost surface (dark near the target, blank where no
+walk exists) and `approaches.png` colours the ground by the corridor it feeds
+and draws the routes over it.
+
+How it measures:
+
+- `approach_cost` is a Dijkstra over 8 neighbours **from** the target. A step is
+  impassable when it climbs more rise per metre of run than the dump's
+  `max_grade`, when the water is deeper than `--wade` (default 0.6 m), or when a
+  height is not finite. A passable step costs its length times
+  `1 + 4 (slope / grade)^2` (1 on the flat, 5 at the grade limit), times
+  `--road-factor` (default 0.7) when either end is road.
+- `top_approaches` extracts the cheapest walk in from the map border (or from
+  `--origins FILE`, `x, z` per line like `--observers`), then adds
+  `spread` metres of cost to every cell that walk used and searches again, `k`
+  times. Two corridors may share the ground next to the target; a map with one
+  gap returns the same gap twice, which is the honest answer.
+- `approach_basins` colours the ground by corridor: a cell joins the route its
+  own descent reaches within `--reach` metres (default 30) of extra cost, ties to
+  the lower route index, and stays uncoloured otherwise. That is a corridor
+  assignment, not a watershed — a real gate segmentation is the union-find merge
+  tree of the cost field, where components join at saddles.
+
+Read the routes as "from the map border": the cheapest border is almost always the
+nearest edge, so a target near an edge gets a fan of near-parallel corridors from
+that one edge rather than approaches from different sides. Pass `--origins` with
+the entry points a level actually has (the cordon checkpoints, the road's ends)
+to ask the question the chapter cares about.
 
 ## Thresholds
 

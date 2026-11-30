@@ -18,7 +18,14 @@ usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FI
   --config  JSON numbers overriding max_grade, max_slope,
             min_reachable_fraction (default: DIR/config.json if present)
   --observers FILE  x, z[, eye height] per line; adds a coverage view over all of them
-  --plots   also write plots/{slope,drainage,reach,sight}.png (and coverage.png with --observers)
+  --approach X,Z    world metres; reports every distinct approach to that place
+  --top-k N  corridors to extract for --approach (default 5)
+  --origins FILE    x, z per line, same format as --observers: approach only from these
+  --wade M   deepest water a walker crosses (default 0.6 m)
+  --road-factor F   cost multiplier on road cells (default 0.7)
+  --reach M  extra cost a cell may give up to join a corridor (default 30 m)
+  --plots   also write plots/{slope,drainage,reach,sight}.png (and coverage.png with --observers,
+            approach.png and approaches.png with --approach)
 """
 
 function parse_args(argv)
@@ -32,7 +39,8 @@ function parse_args(argv)
             strict = true
         elseif arg == "--plots"
             plots = true
-        elseif arg in ("--dump", "--out", "--start", "--config", "--observers")
+        elseif arg in ("--dump", "--out", "--start", "--config", "--observers", "--approach",
+                       "--top-k", "--origins", "--wade", "--road-factor", "--reach")
             i == length(argv) && error("$arg needs a value")
             opts[arg[3:end]] = argv[i + 1]
             i += 1
@@ -88,6 +96,14 @@ function write_metrics(path::AbstractString, results::Dict{String,Any})
     return nothing
 end
 
+"""A numeric option, parsed as `T`, or `default` when the caller did not pass it."""
+function number_option(opts, name::AbstractString, default, ::Type{T}) where {T}
+    haskey(opts, name) || return T(default)
+    value = tryparse(T, opts[name])
+    value === nothing && error("--$name needs a number, not $(opts[name])")
+    return value
+end
+
 function main(argv)
     opts, strict, plots = try
         parse_args(argv)
@@ -116,9 +132,33 @@ function main(argv)
     config = read_config(get(opts, "config", joinpath(dump, "config.json")))
     results = analyse(field; start = start, config = config)
 
+    found = nothing   # the Approach, when --approach asks for one
+    if haskey(opts, "approach")
+        parts = split(opts["approach"], ",")
+        length(parts) == 2 || error("--approach needs x,z in world metres")
+        x = tryparse(Float64, strip(parts[1]))
+        z = tryparse(Float64, strip(parts[2]))
+        (x === nothing || z === nothing) && error("--approach needs x,z in world metres")
+        target = cell_at(field, x, z)
+        seeds = if haskey(opts, "origins")
+            origins = load_observers(opts["origins"])
+            isempty(origins) && println(stderr, "warning: no origins in ", opts["origins"])
+            [cell_at(field, observer.x, observer.z) for observer in origins]
+        else
+            nothing
+        end
+        found = approach(field; target = target, k = number_option(opts, "top-k", 5, Int),
+                         reach = number_option(opts, "reach", 30.0, Float64),
+                         wade = number_option(opts, "wade", 0.6, Float64),
+                         road_factor = number_option(opts, "road-factor", 0.7, Float64),
+                         seeds = seeds)
+        merge!(results, approach_metrics(field, found))
+    end
+
     mkpath(out)
     open(joinpath(out, "report.md"), "w") do io
         render_report(results, io)
+        render_approach(results, io)
     end
     write_metrics(joinpath(out, "metrics.json"), results)
 
@@ -139,6 +179,10 @@ function main(argv)
     if plots
         for path in write_plots(field, joinpath(out, "plots"); start = start)
             println("plot = ", path)
+        end
+        if found !== nothing
+            println("plot = ", write_approach(field, found, joinpath(out, "plots")))
+            println("plot = ", write_approaches(field, found, joinpath(out, "plots")))
         end
     end
 
