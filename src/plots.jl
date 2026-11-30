@@ -1,5 +1,10 @@
 """
 Whole-field PNGs for human judgement, drawn with CairoMakie (CPU, no GPU).
+
+This file is **not** included at module load: it imports `CairoMakie`, which costs
+seconds of load time. `TerrainLab.ensure_plots()` includes it on first use, and
+callers reach the plotting functions through `Base.invokelatest` so the methods
+defined here are visible in the frame that asked for them.
 """
 
 import CairoMakie

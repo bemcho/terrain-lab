@@ -197,8 +197,10 @@ end
     f = TerrainLab.Field(height, zeros(Float32, 12, 12), zeros(Float32, 12, 12),
                          2.0, (0.0, 0.0), 0.5)
     a = TerrainLab.approach(f; target = (6, 6), k = 3, ring = 10.0)
+    TerrainLab.ensure_plots()
     mktempdir() do dir
-        files = [TerrainLab.write_approach(f, a, dir), TerrainLab.write_approaches(f, a, dir)]
+        files = [Base.invokelatest(TerrainLab.write_approach, f, a, dir),
+                 Base.invokelatest(TerrainLab.write_approaches, f, a, dir)]
         @test basename.(files) == ["approach.png", "approaches.png"]
         for path in files
             @test isfile(path)

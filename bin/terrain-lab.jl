@@ -195,18 +195,20 @@ function main(argv)
             println("observers = ", length(observers))
             println("coverage_fraction = ", visible_fraction(seen))
             if plots
-                println("plot = ", write_viewshed(seen, joinpath(out, "plots")))
+                ensure_plots()
+                println("plot = ", Base.invokelatest(write_viewshed, seen, joinpath(out, "plots")))
             end
         end
     end
 
     if plots
-        for path in write_plots(field, joinpath(out, "plots"); start = start)
+        ensure_plots()
+        for path in Base.invokelatest(write_plots, field, joinpath(out, "plots"); start = start)
             println("plot = ", path)
         end
         if found !== nothing
-            println("plot = ", write_approach(field, found, joinpath(out, "plots")))
-            println("plot = ", write_approaches(field, found, joinpath(out, "plots")))
+            println("plot = ", Base.invokelatest(write_approach, field, found, joinpath(out, "plots")))
+            println("plot = ", Base.invokelatest(write_approaches, field, found, joinpath(out, "plots")))
         end
     end
 

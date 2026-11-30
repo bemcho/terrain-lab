@@ -11,6 +11,8 @@ It is read-only over the dump and never writes into the game checkout.
 - Julia **1.13.4** (tested; newer 1.x should work).
 - `CairoMakie` is declared in `Project.toml`; the first `--plots` run installs
   and precompiles it (a few minutes, ~1 GB). Everything else is stdlib-only.
+  `using TerrainLab` does not load it — `src/plots.jl` is included on demand by
+  `TerrainLab.ensure_plots()`, so a report-only run never pays its load time.
 
 ## Install
 
