@@ -76,8 +76,13 @@ julia --project=TerrainLab TerrainLab/bin/terrain-lab.jl \
     --approach 1216.5,348 --top-k 5
 ```
 
+Options: `--top-k N` (default 5), `--keep-apart M` (default 80),
+`--seed-from ring:R|border` (default `ring:600`), `--origins FILE`, `--wade M`,
+`--road-factor F`, `--reach M`.
+
 `report.md` gains `## Approaches to (x, z)`: the reachable area and its share, and
-one table row per corridor with its walking length, worst grade, share of road,
+one table row per corridor with the compass bearing it arrives on, its walking
+length, worst grade, share of road, how clear it is of the corridors before it,
 and the ground it owns. `metrics.json` gains the same numbers as `approach_*`
 keys. `approach.png` is the cost surface (dark near the target, blank where no
 walk exists) and `approaches.png` colours the ground by the corridor it feeds
@@ -91,22 +96,38 @@ How it measures:
   height is not finite. A passable step costs its length times
   `1 + 4 (slope / grade)^2` (1 on the flat, 5 at the grade limit), times
   `--road-factor` (default 0.7) when either end is road.
-- `top_approaches` extracts the cheapest walk in from the map border (or from
-  `--origins FILE`, `x, z` per line like `--observers`), then adds
-  `spread` metres of cost to every cell that walk used and searches again, `k`
-  times. Two corridors may share the ground next to the target; a map with one
-  gap returns the same gap twice, which is the honest answer.
+- Corridors start where a player comes from: `--seed-from ring:600` (the default)
+  seeds the circle of that radius around the target, one seed every 15° that
+  lands on ground reachable from the target. `--seed-from border` goes back to
+  the map edge, and `--origins FILE` (`x, z` per line, like `--observers`) is an
+  explicit override.
+- `top_approaches` extracts the cheapest walk in from the seeds, then fences off
+  the ground within `--keep-apart` metres (default 80) of it for the next search
+  and adds `spread` metres of cost to the cells the corridor used. Only the
+  search is fenced, never the cost surface, and the mouth within `--keep-apart`
+  of the target always stays open, because every approach has to end there.
+- A candidate that still spends more than half its length within `--keep-apart`
+  of an earlier corridor is the same way in counted twice. It is reported as a
+  duplicate of that corridor, fenced off, and the search tries again. So the
+  table holds only genuinely different ways in, and a map with one gap says
+  "1 of 5 requested" instead of listing the same corridor five times.
 - `approach_basins` colours the ground by corridor: a cell joins the route its
   own descent reaches within `--reach` metres (default 30) of extra cost, ties to
   the lower route index, and stays uncoloured otherwise. That is a corridor
   assignment, not a watershed — a real gate segmentation is the union-find merge
   tree of the cost field, where components join at saddles.
 
-Read the routes as "from the map border": the cheapest border is almost always the
-nearest edge, so a target near an edge gets a fan of near-parallel corridors from
-that one edge rather than approaches from different sides. Pass `--origins` with
-the entry points a level actually has (the cordon checkpoints, the road's ends)
-to ask the question the chapter cares about.
+Border seeding answers a different question — "cheapest way in from off the map" —
+and the cheapest border is simply the nearest edge, so it hands back a fan of
+near-parallel corridors from one side whatever the ground around the target does.
+The ring is the default for that reason; use `--origins` for the entry points a
+chapter really has (the cordon checkpoints, the road's ends).
+
+On the current dump a 600 m ring finds four corridors at both the hangar
+(0°, 90°, 150°, 255°; 600–668 m) and the crater (270°, 225°, 45°, 135°;
+600–652 m), and asking for more returns four: with 80 m between corridors nothing
+else stays clear of them. The hangar's northern corridor is 99 % road and the
+crater's south-eastern one 5 %, which is the kind of difference the table is for.
 
 ## Thresholds
 

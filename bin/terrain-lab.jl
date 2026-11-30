@@ -20,6 +20,9 @@ usage: terrain-lab.jl --dump DIR --out DIR [--start I,J] [--strict] [--config FI
   --observers FILE  x, z[, eye height] per line; adds a coverage view over all of them
   --approach X,Z    world metres; reports every distinct approach to that place
   --top-k N  corridors to extract for --approach (default 5)
+  --keep-apart M   how clear of each other the corridors must stay (default 80 m)
+  --seed-from S    where the corridors start: ring:R around the target at R metres
+                   (default ring:600), or border for the old map-edge seeding
   --origins FILE    x, z per line, same format as --observers: approach only from these
   --wade M   deepest water a walker crosses (default 0.6 m)
   --road-factor F   cost multiplier on road cells (default 0.7)
@@ -40,7 +43,8 @@ function parse_args(argv)
         elseif arg == "--plots"
             plots = true
         elseif arg in ("--dump", "--out", "--start", "--config", "--observers", "--approach",
-                       "--top-k", "--origins", "--wade", "--road-factor", "--reach")
+                       "--top-k", "--origins", "--wade", "--road-factor", "--reach",
+                       "--keep-apart", "--seed-from")
             i == length(argv) && error("$arg needs a value")
             opts[arg[3:end]] = argv[i + 1]
             i += 1
@@ -96,6 +100,17 @@ function write_metrics(path::AbstractString, results::Dict{String,Any})
     return nothing
 end
 
+"""`ring:R` gives the radius R; `border` gives `nothing`, meaning the map border."""
+function seed_ring(text::AbstractString)
+    text = strip(text)
+    text == "border" && return nothing
+    matched = match(r"^ring:\s*([0-9.]+)$", text)
+    matched === nothing && error("--seed-from needs ring:R or border, not $text")
+    radius = tryparse(Float64, matched.captures[1])
+    (radius === nothing || radius <= 0) && error("--seed-from needs a positive radius")
+    return radius
+end
+
 """A numeric option, parsed as `T`, or `default` when the caller did not pass it."""
 function number_option(opts, name::AbstractString, default, ::Type{T}) where {T}
     haskey(opts, name) || return T(default)
@@ -140,6 +155,7 @@ function main(argv)
         z = tryparse(Float64, strip(parts[2]))
         (x === nothing || z === nothing) && error("--approach needs x,z in world metres")
         target = cell_at(field, x, z)
+        # --origins is an explicit override of --seed-from.
         seeds = if haskey(opts, "origins")
             origins = load_observers(opts["origins"])
             isempty(origins) && println(stderr, "warning: no origins in ", opts["origins"])
@@ -147,11 +163,19 @@ function main(argv)
         else
             nothing
         end
+        ring = if seeds !== nothing
+            nothing
+        elseif haskey(opts, "seed-from")
+            seed_ring(opts["seed-from"])
+        else
+            600.0     # the default: a ring around the target, where players come from
+        end
         found = approach(field; target = target, k = number_option(opts, "top-k", 5, Int),
+                         keep_apart = number_option(opts, "keep-apart", 80.0, Float64),
                          reach = number_option(opts, "reach", 30.0, Float64),
                          wade = number_option(opts, "wade", 0.6, Float64),
                          road_factor = number_option(opts, "road-factor", 0.7, Float64),
-                         seeds = seeds)
+                         seeds = seeds, ring = ring)
         merge!(results, approach_metrics(field, found))
     end
 

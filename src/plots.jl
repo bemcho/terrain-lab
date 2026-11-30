@@ -159,11 +159,11 @@ function write_approaches(f::Field, a::Approach, out_dir::AbstractString;
         heatmap = CairoMakie.heatmap!(axis, xs, ys, heatmap_matrix(basins);
                                       colormap = CairoMakie.cgrad(colours; categorical = true),
                                       colorrange = (0.5, k + 0.5), nan_color = :gray92)
-        labels = ["route $index ($(round(Int, route_length(f, a.routes[index]))) m)"
-                  for index in 1:k]
+        labels = ["route $index, from $(round(Int, a.routes[index].bearing))° " *
+                  "($(round(Int, a.routes[index].length)) m)" for index in 1:k]
         CairoMakie.Colorbar(figure[1, 2], heatmap; ticks = (collect(1:k), labels))
         for (index, route) in enumerate(a.routes)
-            route_xs, route_ys = _route_points(f, route)
+            route_xs, route_ys = _route_points(f, route.path)
             CairoMakie.lines!(axis, route_xs, route_ys; color = :black, linewidth = 2.0)
             CairoMakie.lines!(axis, route_xs, route_ys; color = colours[index], linewidth = 1.0)
         end

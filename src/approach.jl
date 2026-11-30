@@ -4,24 +4,81 @@ Every distinct way a place can be approached, for level and chapter design.
 The question a level designer asks about a target is not "can I walk there" but
 "how many different ways in are there, and what does each cost". `reach.jl`
 answers the first with a flood fill; this file answers the second with a Dijkstra
-cost surface towards the target, a set of extracted corridors, and a corridor
-assignment for the ground around them.
+cost surface towards the target, a set of corridors that are kept apart from each
+other, and a corridor assignment for the ground around them.
 """
+
+"""
+One approach corridor and what it costs to use.
+
+`path` runs from its seed cell to the target. `bearing` is where the walk comes
+from, in compass degrees around the target (0 = north/+z, 90 = east/+x), and
+`distance` the straight-line metres from that seed. `separation` is the nearest
+distance in metres to a corridor already accepted (`Inf` for the first) and
+`shared` the metres of this path that lie within `keep_apart` of one.
+"""
+struct ApproachRoute
+    path::Vector{Tuple{Int,Int}}
+    length::Float64
+    worst_grade::Float64
+    road_share::Float64
+    bearing::Float64
+    distance::Float64
+    separation::Float64
+    shared::Float64
+end
+
+"""
+A corridor the extraction threw away because it shadowed one already accepted.
+
+`duplicate_of` is the index of the earlier corridor, `shared` the metres within
+`keep_apart` of it and `length` this path's own length, so `shared / length` is
+how much of it was the same way in.
+"""
+struct DuplicateApproach
+    length::Float64
+    shared::Float64
+    duplicate_of::Int
+end
+
+"""
+How near a candidate corridor comes to the corridors already accepted:
+`separation` in metres to the nearest of them, `shared` the metres of the
+candidate within `keep_apart` of one, and `nearest` that route's index.
+"""
+struct Clearance
+    separation::Float64
+    shared::Float64
+    nearest::Int
+end
 
 """
 A target and the corridors that lead to it.
 
 `cost[i, j]` is the cheapest walk in metres-of-cost from cell `(i, j)` to
 `target`, `Inf` where no walk exists. `basin[i, j]` names the corridor (index
-into `routes`) that cell funnels into, `0` where it funnels into none.
-`routes` runs from a seed cell to `target`, cheapest first.
+into `routes`) that cell funnels into, `0` where it funnels into none. `routes`
+runs from a seed cell to `target`, cheapest first, and `duplicates` records what
+the extraction rejected so the table holds only genuinely different ways in.
 """
 struct Approach
     cost::Matrix{Float32}
     basin::Matrix{Int32}
-    routes::Vector{Vector{Tuple{Int,Int}}}
+    routes::Vector{ApproachRoute}
+    duplicates::Vector{DuplicateApproach}
     target::Tuple{Int,Int}
+    seed_mode::String
+    seed_count::Int
+    keep_apart::Float64
+    requested_k::Int
 end
+
+"""The cell paths of an approach's corridors, for anything that only draws or labels them."""
+route_paths(a::Approach) = [route.path for route in a.routes]
+
+"""A corridor as its cell path, so a path and a record are interchangeable."""
+_path(path::AbstractVector) = path
+_path(route::ApproachRoute) = route.path
 
 # A binary min-heap of (cost, cell) entries with lazy deletion: Dijkstra pushes an
 # entry per improvement and skips the entries a later, cheaper push superseded.
@@ -117,22 +174,26 @@ function _step_cost(f::Field, from::Tuple{Int,Int}, to::Tuple{Int,Int},
 end
 
 """
-    _cost_surface(f, sources; grade, wade, road_factor, penalty = nothing)
+    _cost_surface(f, sources; grade, wade, road_factor, penalty = nothing,
+                  closed = nothing)
 
 8-neighbour Dijkstra from every `sources` cell at once: the cheapest cost of a
 walk from any of them to each cell, `Inf` where none exists. `penalty[cell]`
-metres are added for entering that cell, which is how `top_approaches` makes the
-next search prefer a corridor it has not spent yet.
+metres are added for entering that cell, and `closed[cell]` cells cannot be
+entered at all, which is how `top_approaches` makes the next search keep its
+distance from the corridors it already has. Neither touches the ground itself.
 """
 function _cost_surface(f::Field, sources; grade::Float64, wade::Float64,
                        road_factor::Float64,
-                       penalty::Union{Nothing,Matrix{Float32}} = nothing)
+                       penalty::Union{Nothing,Matrix{Float32}} = nothing,
+                       closed::Union{Nothing,BitMatrix} = nothing)
     rows, cols = cellcount(f)
     cost = fill(Inf32, rows, cols)
     queue = CostQueue()
     for (i, j) in sources
         (1 <= i <= rows && 1 <= j <= cols) || continue
         _passable(f, i, j, wade) || continue
+        closed !== nothing && closed[i, j] && continue
         cost[i, j] = 0.0f0
         _qpush!(queue, 0.0f0, Int32((j - 1) * rows + i))
     end
@@ -145,6 +206,7 @@ function _cost_surface(f::Field, sources; grade::Float64, wade::Float64,
         for (di, dj) in D8STEPS
             ni, nj = i + di, j + dj
             (1 <= ni <= rows && 1 <= nj <= cols) || continue
+            closed !== nothing && closed[ni, nj] && continue
             step = _step_cost(f, (i, j), (ni, nj), grade, wade, road_factor)
             step === nothing && continue
             w = penalty === nothing ? step : step + penalty[ni, nj]
@@ -194,6 +256,128 @@ function _border_cells(f::Field)
     return cells
 end
 
+"""
+    ring_seeds(f, cost, target; radius = 600.0, step = 15.0) -> Vector{Tuple{Int,Int}}
+
+Seed cells on a circle of `radius` metres around `target`, one every `step`
+degrees, keeping only those on the grid and reachable from the target (`finite`
+cost`).
+
+This is closer to where a player comes from than the map border is: the cheapest
+border cell is simply the nearest edge, whichever way the ground around the
+target actually runs. Bearings run clockwise from north (+z), so the seeds come
+back in compass order and every route can be named by the bearing it arrives on.
+"""
+function ring_seeds(f::Field, cost::Matrix{Float32}, target::Tuple{Int,Int};
+                    radius::Float64 = 600.0, step::Float64 = 15.0)
+    rows, cols = cellcount(f)
+    x, z = cell_center(f, target)
+    seeds = Tuple{Int,Int}[]
+    for index in 0:(round(Int, 360.0 / step) - 1)
+        radians = deg2rad(index * step)
+        sx = x + radius * sin(radians)
+        sz = z + radius * cos(radians)
+        j = round(Int, (sx - f.origin[1]) / f.spacing) + 1
+        i = round(Int, (sz - f.origin[2]) / f.spacing) + 1
+        (1 <= i <= rows && 1 <= j <= cols) || continue
+        isfinite(cost[i, j]) || continue
+        push!(seeds, (i, j))
+    end
+    return seeds
+end
+
+"""Compass bearing in degrees from `target` to `cell`: 0 is north (+z), 90 east (+x)."""
+function _bearing(f::Field, target::Tuple{Int,Int}, cell::Tuple{Int,Int})
+    dx = (cell[2] - target[2]) * f.spacing
+    dz = (cell[1] - target[1]) * f.spacing
+    return mod(rad2deg(atan(dx, dz)), 360.0)
+end
+
+"""Straight-line metres between two cell centres."""
+_straight_line(f::Field, a::Tuple{Int,Int}, b::Tuple{Int,Int}) =
+    f.spacing * hypot(a[1] - b[1], a[2] - b[2])
+
+"""Cells within `radius` metres of `cell`."""
+function _near_cells(f::Field, cell::Tuple{Int,Int}, radius::Float64)
+    rows, cols = cellcount(f)
+    near = falses(rows, cols)
+    span = ceil(Int, radius / f.spacing)
+    ti, tj = cell
+    for i in max(1, ti - span):min(rows, ti + span), j in max(1, tj - span):min(cols, tj + span)
+        f.spacing * hypot(i - ti, j - tj) <= radius && (near[i, j] = true)
+    end
+    return near
+end
+
+# Fence off the ground within `radius` of a corridor for the next extraction only,
+# leaving the mouth around the target open: every approach has to end there, so
+# closing it too would leave nothing to find.
+function _close_band!(closed::BitMatrix, f::Field, path::AbstractVector,
+                      radius::Float64, mouth::BitMatrix)
+    rows, cols = size(closed)
+    span = ceil(Int, radius / f.spacing)
+    for (i, j) in path
+        for ni in max(1, i - span):min(rows, i + span),
+            nj in max(1, j - span):min(cols, j + span)
+            mouth[ni, nj] && continue
+            f.spacing * hypot(ni - i, nj - j) <= radius && (closed[ni, nj] = true)
+        end
+    end
+    return closed
+end
+
+"""
+    clearance(f, path, routes; keep_apart = 80.0, mouth = nothing) -> Clearance
+
+How near `path` comes to the corridors already accepted in `routes` (cell paths
+or `ApproachRoute`s): the nearest cell-to-cell distance in metres, the metres of
+`path` that lie within `keep_apart` of one of them, and the index of the route it
+comes closest to.
+
+Cells flagged in `mouth` are left out of the distance, because every corridor has
+to end at the target and two approaches that share nothing else still meet there:
+`top_approaches` passes the ground within `keep_apart` of the target.
+"""
+function clearance(f::Field, path::AbstractVector, routes::AbstractVector;
+                   keep_apart::Float64 = 80.0, mouth::Union{Nothing,BitMatrix} = nothing)
+    separation = Inf
+    nearest = 0
+    inside = falses(length(path))
+    for (index, route) in enumerate(routes)
+        other = _path(route)
+        isempty(other) && continue
+        nearest_here = Inf
+        for (n, cell) in enumerate(path)
+            for (oi, oj) in other
+                distance = f.spacing * hypot(cell[1] - oi, cell[2] - oj)
+                distance <= keep_apart && (inside[n] = true)
+                shared_mouth = mouth !== nothing &&
+                               (mouth[cell[1], cell[2]] || mouth[oi, oj])
+                shared_mouth || (distance < nearest_here && (nearest_here = distance))
+            end
+        end
+        if nearest_here < separation
+            separation = nearest_here
+            nearest = index
+        end
+    end
+    shared = 0.0
+    for n in 2:length(path)
+        (inside[n] || inside[n - 1]) && (shared += _step_length(f, path[n - 1], path[n]))
+    end
+    return Clearance(separation, shared, nearest)
+end
+
+"""
+    duplicate_route(f, path, near::Clearance) -> Bool
+
+The duplicate rule: a candidate is the corridor already accepted when it stays
+within `keep_apart` of it for more than half its own length. A corridor that
+shares only the last metres before the target is a way in of its own.
+"""
+duplicate_route(f::Field, path::AbstractVector, near::Clearance) =
+    near.nearest > 0 && near.shared > 0.5 * route_length(f, path)
+
 """The target a cost surface was built from: its single cell that costs nothing."""
 function _target_of(cost::Matrix{Float32})
     for j in axes(cost, 2), i in axes(cost, 1)
@@ -203,49 +387,81 @@ function _target_of(cost::Matrix{Float32})
 end
 
 """
-    top_approaches(f, cost; k = 5, spread = 40.0, seeds = nothing, ...)
+    top_approaches(f, cost; target, k = 5, spread = 40.0, keep_apart = 80.0,
+                   seeds = nothing, ...) -> (routes, duplicates)
 
-Up to `k` distinct approach corridors, cheapest first, each a cell path from a
-seed cell to the target.
+Up to `k` genuinely different approach corridors, cheapest first, each a cell path
+from a seed cell to the target, plus the corridors it rejected as duplicates.
 
 The first corridor is the cheapest walk in from any seed. Each following corridor
-is extracted from the same geometry with `spread` metres of extra cost charged
-for every cell an earlier corridor already uses, so the search has to look
-somewhere else. A map with only one way in returns the same corridors through
-the same gap, which is the honest answer: `spread` buys a different corridor,
-never a different rule about what is passable.
+is searched on the same geometry with two differences: `spread` metres of extra
+cost are charged for every cell an earlier corridor uses, and the ground within
+`keep_apart` metres of one is closed to that search altogether. Closing the band
+is what separates corridors; the cost surface itself is never modified, and the
+mouth within `keep_apart` of the target stays open, because every approach ends
+there.
 
-`seeds` defaults to every cell on the grid border; pass the cells you care about
-(`--origins`) to ask how a target is approached from a particular side. Returns
-an empty vector, with a warning, when the target is not reachable from any seed.
-The `grade`, `wade` and `road_factor` here must match the ones `cost` was built
-with, because every corridor is re-searched on the same geometry.
+A candidate that still spends more than half its length within `keep_apart` of an
+earlier corridor is not a second way in. It is reported in `duplicates` against
+the corridor it shadows, fenced off like the others, and the search tries again,
+up to `3k` extractions in all. So `length(routes)` can be less than `k`: a map
+with one way in says so instead of counting the same corridor twice.
+
+`seeds` defaults to every cell on the grid border. Pass `ring_seeds` or the cells
+you care about (an origins file) to ask how a target is approached from where
+players actually arrive. Returns empty vectors, with a warning, when no seed
+reaches the target. `grade`, `wade` and `road_factor` must match the ones `cost`
+was built with, because every corridor is re-searched on the same geometry.
 """
 function top_approaches(f::Field, cost::Matrix{Float32}; target::Tuple{Int,Int} = _target_of(cost),
-                        k::Int = 5, spread::Float64 = 40.0, seeds = nothing,
-                        grade::Float64 = f.max_grade, wade::Float64 = 0.6,
-                        road_factor::Float64 = 0.7)
+                        k::Int = 5, spread::Float64 = 40.0, keep_apart::Float64 = 80.0,
+                        seeds = nothing, grade::Float64 = f.max_grade,
+                        wade::Float64 = 0.6, road_factor::Float64 = 0.7)
     rows, cols = cellcount(f)
     size(cost) == (rows, cols) ||
         throw(DimensionMismatch("cost is $(size(cost)), but the field is $(rows)×$(cols)"))
     sources = seeds === nothing ? _border_cells(f) : collect(seeds)
 
     penalty = zeros(Float32, rows, cols)
-    routes = Vector{Vector{Tuple{Int,Int}}}()
-    for _ in 1:k
+    closed = falses(rows, cols)
+    mouth = _near_cells(f, target, keep_apart)
+    routes = ApproachRoute[]
+    duplicates = DuplicateApproach[]
+    seen = Set{Vector{Tuple{Int,Int}}}()
+    for _ in 1:(3 * max(k, 1))
+        length(routes) >= k && break
         surface = _cost_surface(f, sources; grade = grade, wade = wade,
-                                road_factor = road_factor, penalty = penalty)
+                                road_factor = road_factor, penalty = penalty, closed = closed)
         isfinite(_at(surface, target)) || break
-        route = _walk_back(f, surface, target, penalty, grade, wade, road_factor)
-        isempty(route) && break
-        push!(routes, route)
-        for (i, j) in route
+        path = _walk_back(f, surface, target, penalty, grade, wade, road_factor)
+        isempty(path) && break
+        path in seen && break           # the same walk again: nothing new to find
+        push!(seen, path)
+        near = clearance(f, path, routes; keep_apart = keep_apart, mouth = mouth)
+        if duplicate_route(f, path, near)
+            push!(duplicates, DuplicateApproach(route_length(f, path), near.shared, near.nearest))
+        else
+            push!(routes, _describe(f, target, path, near))
+        end
+        # A rejected corridor is fenced off too, or the next search walks it again.
+        _close_band!(closed, f, path, keep_apart, mouth)
+        for (i, j) in path
             penalty[i, j] += Float32(spread)
         end
     end
 
     isempty(routes) && @warn "no approach: the target is not reachable from any seed cell"
-    return routes
+    return routes, duplicates
+end
+
+"""One corridor, measured: length, worst grade, road share, where it comes from and how clear of the others it is."""
+function _describe(f::Field, target::Tuple{Int,Int}, path::AbstractVector, near::Clearance)
+    seed = path[1]
+    return ApproachRoute(
+        collect(path), route_length(f, path), route_worst_grade(f, path),
+        route_road_share(f, path), _bearing(f, target, seed),
+        _straight_line(f, target, seed), near.separation, near.shared,
+    )
 end
 
 # Follow one corridor from the target back to the seed it came from, always
@@ -287,7 +503,7 @@ end
     approach_basins(f, cost, routes; reach = 30.0) -> Matrix{Int32}
 
 Which corridor each reachable cell funnels into: `1..k` for the index of a route
-in `routes`, `0` for ground that belongs to none.
+in `routes` (cell paths or `ApproachRoute`s), `0` for ground that belongs to none.
 
 A cell joins route `i` when route `i` is the cheapest corridor to pass near it,
 measured as the extra cost over standing on that corridor: `cost[cell]` minus the
@@ -314,7 +530,7 @@ function approach_basins(f::Field, cost::Matrix{Float32}, routes::AbstractVector
     distance = fill(Inf32, rows, cols)
     queue = CostQueue()
     for (index, route) in enumerate(routes)
-        for (i, j) in route
+        for (i, j) in _path(route)
             isfinite(cost[i, j]) || continue
             # A cell two corridors share belongs to the first of them.
             distance[i, j] == Inf32 || continue
@@ -344,13 +560,15 @@ function approach_basins(f::Field, cost::Matrix{Float32}, routes::AbstractVector
     return basin
 end
 
+"""Metres walked between two neighbouring cells."""
+@inline _step_length(f::Field, from::Tuple{Int,Int}, to::Tuple{Int,Int}) =
+    f.spacing * ((to[1] != from[1] && to[2] != from[2]) ? sqrt(2.0) : 1.0)
+
 """Walking length of a cell path in metres, ignoring the slope penalty."""
 function route_length(f::Field, route::AbstractVector)
     metres = 0.0
     for n in 2:length(route)
-        (i, j) = route[n - 1]
-        (ni, nj) = route[n]
-        metres += f.spacing * ((ni != i && nj != j) ? sqrt(2.0) : 1.0)
+        metres += _step_length(f, route[n - 1], route[n])
     end
     return metres
 end
@@ -361,8 +579,8 @@ function route_worst_grade(f::Field, route::AbstractVector)
     for n in 2:length(route)
         (i, j) = route[n - 1]
         (ni, nj) = route[n]
-        step = f.spacing * ((ni != i && nj != j) ? sqrt(2.0) : 1.0)
-        grade = abs(Float64(f.height[ni, nj]) - Float64(f.height[i, j])) / step
+        grade = abs(Float64(f.height[ni, nj]) - Float64(f.height[i, j])) /
+                _step_length(f, (i, j), (ni, nj))
         isfinite(grade) && (worst = max(worst, grade))
     end
     return worst
@@ -375,21 +593,42 @@ function route_road_share(f::Field, route::AbstractVector)
 end
 
 """
-    approach(f; target, k = 5, spread = 40.0, reach = 30.0, grade = f.max_grade,
-             wade = 0.6, road_factor = 0.7, seeds = nothing) -> Approach
+    approach(f; target, k = 5, spread = 40.0, keep_apart = 80.0, reach = 30.0,
+             grade = f.max_grade, wade = 0.6, road_factor = 0.7, seeds = nothing,
+             ring = 600.0, seed_mode = ...) -> Approach
 
-The whole answer for one target: cost surface, corridors, and the corridor
-assignment over the ground around them.
+The whole answer for one target: cost surface, separated corridors, the corridors
+it rejected and the assignment of ground to the ones it kept.
+
+Seeds come from `seeds` when given (an origins file, an explicit list), else from
+a ring of `ring` metres around the target, else — `ring = nothing` — from the map
+border, which is "the cheapest way in from off the map" and hands back the
+nearest edge whatever the target's surroundings look like. `seed_mode` is only a
+label for the report.
 """
 function approach(f::Field; target::Tuple{Int,Int}, k::Int = 5, spread::Float64 = 40.0,
-                  reach::Float64 = 30.0, grade::Float64 = f.max_grade,
-                  wade::Float64 = 0.6, road_factor::Float64 = 0.7, seeds = nothing)
+                  keep_apart::Float64 = 80.0, reach::Float64 = 30.0,
+                  grade::Float64 = f.max_grade, wade::Float64 = 0.6,
+                  road_factor::Float64 = 0.7, seeds = nothing,
+                  ring::Union{Nothing,Float64} = 600.0,
+                  seed_mode::String = seeds !== nothing ? "origins" :
+                                      (ring === nothing ? "border" : "ring:$(ring)"))
     cost = approach_cost(f; target = target, grade = grade, wade = wade,
                          road_factor = road_factor)
-    routes = top_approaches(f, cost; target = target, k = k, spread = spread, seeds = seeds,
-                            grade = grade, wade = wade, road_factor = road_factor)
+    sources = if seeds !== nothing
+        seeds
+    elseif ring === nothing
+        nothing                                     # the map border
+    else
+        ring_seeds(f, cost, target; radius = ring)
+    end
+    routes, duplicates = top_approaches(f, cost; target = target, k = k, spread = spread,
+                                        keep_apart = keep_apart, seeds = sources,
+                                        grade = grade, wade = wade, road_factor = road_factor)
     basin = approach_basins(f, cost, routes; reach = reach)
-    return Approach(cost, basin, routes, target)
+    seed_count = sources === nothing ? length(_border_cells(f)) : length(sources)
+    return Approach(cost, basin, routes, duplicates, target, seed_mode, seed_count,
+                    keep_apart, k)
 end
 
 """Corridor statistics for one target: the numbers `report.md` and `metrics.json` carry."""
@@ -403,15 +642,27 @@ function approach_metrics(f::Field, a::Approach)
         "approach_target_x" => Float64(x),
         "approach_target_z" => Float64(z),
         "approach_target_cell" => a.target,
+        "approach_seed_mode" => a.seed_mode,
+        "approach_seed_count" => a.seed_count,
+        "approach_keep_apart_m" => a.keep_apart,
+        "approach_requested_k" => a.requested_k,
         "approach_reachable_cells" => reachable,
         "approach_reachable_area_m2" => area,
         "approach_reachable_fraction" => rows * cols == 0 ? 0.0 : reachable / (rows * cols),
         "approach_route_count" => length(a.routes),
-        "approach_route_lengths_m" => [route_length(f, route) for route in a.routes],
-        "approach_route_worst_grades" => [route_worst_grade(f, route) for route in a.routes],
-        "approach_route_road_share" => [route_road_share(f, route) for route in a.routes],
+        "approach_route_bearings" => [route.bearing for route in a.routes],
+        "approach_route_seed_distance_m" => [route.distance for route in a.routes],
+        "approach_route_lengths_m" => [route.length for route in a.routes],
+        "approach_route_worst_grades" => [route.worst_grade for route in a.routes],
+        "approach_route_road_share" => [route.road_share for route in a.routes],
+        "approach_route_clearance_m" => [route.separation for route in a.routes],
+        "approach_route_shared_m" => [route.shared for route in a.routes],
         "approach_corridor_cells" => owned,
         "approach_corridor_share" =>
             [reachable == 0 ? 0.0 : cells / reachable for cells in owned],
+        "approach_duplicate_count" => length(a.duplicates),
+        "approach_duplicate_of" => [duplicate.duplicate_of for duplicate in a.duplicates],
+        "approach_duplicate_lengths_m" => [duplicate.length for duplicate in a.duplicates],
+        "approach_duplicate_shared_m" => [duplicate.shared for duplicate in a.duplicates],
     )
 end
